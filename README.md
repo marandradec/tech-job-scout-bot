@@ -28,7 +28,92 @@ La ingesta consulta ambas APIs mediante GET. El bot busca en las vacantes guarda
 
 ### 4.1 Información acerca de la base de datos
 
-FALTA ESCRIBIR ACERCA DE LA BASE DE DATOS
+#### Motor y modelo de acceso
+
+La capa de persistencia se implementa sobre PostgreSQL gestionado por Supabase, en el esquema `public`. Constituye la única fuente de verdad compartida por los tres workflows. n8n accede a través de la API REST de Supabase (PostgREST) autenticándose con la clave `service_role`, e invoca la lógica de escritura y de selección como funciones RPC. De este modo, las reglas de integridad residen en la base de datos y no en los flujos.
+
+#### Modelo relacional
+
+El esquema se compone de seis tablas.
+
+| Tabla | Clave primaria | Descripción |
+|-------|----------------|-------------|
+| `jobs` | `id` (uuid, generado con `gen_random_uuid()`) | Catálogo de vacantes, con los datos originales de la oferta y los campos estructurados por el modelo de lenguaje. |
+| `telegram_users` | `chat_id` (bigint) | Usuarios registrados del bot. |
+| `user_preferences` | `chat_id` (bigint) | Preferencias de búsqueda y estado de las alertas por chat. |
+| `notifications_sent` | (`chat_id`, `job_id`) | Registro de vacantes notificadas a cada chat. |
+| `bot_state` | `id` (smallint) | Tabla de una sola fila, forzada con `CHECK (id = 1)`, que almacena `telegram_offset` para el sondeo con `getUpdates`. |
+| `ingestion_errors` | `id` (bigint, identidad) | Bitácora de errores de ingesta con `execution_id`, `vacancy_key`, `stage` y `message`. |
+
+Las relaciones se establecen mediante claves foráneas.
+
+| Columna | Referencia | Cardinalidad |
+|---------|------------|--------------|
+| `user_preferences.chat_id` | `telegram_users.chat_id` | 1 a 1 |
+| `notifications_sent.chat_id` | `telegram_users.chat_id` | N a 1 |
+| `notifications_sent.job_id` | `jobs.id` | N a 1 |
+
+La relación de muchos a muchos entre usuarios y vacantes se resuelve mediante `notifications_sent`. Su clave primaria compuesta impide por construcción que una misma vacante se registre más de una vez para un mismo chat.
+
+#### Estructura de la tabla `jobs`
+
+Los atributos se organizan en cuatro grupos.
+
+* **Identificación.** `job_uid` (text), `source` (text), `external_id` (text), `url` (text), `url_canonical` (text) y `application_url` (text). El `job_uid` se construye como la concatenación de la fuente con el identificador original o, en su ausencia, con el hash MD5 de la URL canónica.
+* **Datos de la oferta.** `title`, `company`, `category`, `location`, `job_type` y `description` (text), `published_at` (timestamptz) y `tags` (text[]).
+* **Datos estructurados por el modelo.** `salary_min` y `salary_max` (numeric), `salary_currency` (char(3)), `salary_period` y `salary_raw` (text), `seniority` y `work_modality` (text), `technologies` y `skills` (text[]), `llm_model` (text) y `llm_raw` (jsonb). Los valores desconocidos se almacenan como `NULL`, de modo que el sistema no infiere información ausente en la oferta. La salida íntegra del modelo se conserva en `llm_raw` con fines de auditoría.
+* **Control interno.** `fingerprint` (text), `is_active` (boolean), `times_seen` (integer), `first_seen_at`, `last_seen_at` y `updated_at` (timestamptz).
+
+#### Integridad de dominio
+
+Los dominios de los campos categóricos se imponen mediante restricciones `CHECK`.
+
+| Campo | Restricción |
+|-------|-------------|
+| `jobs.source` | No vacío y en minúsculas. |
+| `jobs.url` | Debe cumplir la expresión regular `^https?://`. |
+| `jobs.salary_currency` | `NULL` o código de tres letras en mayúsculas (ISO 4217). |
+| `jobs.salary_period` | `NULL` o uno de hour, day, week, month, year, contract. |
+| `jobs.seniority` | `NULL` o uno de internship, junior, mid, senior, lead, executive. |
+| `jobs.work_modality` | `NULL` o uno de remote, hybrid, onsite. |
+| `user_preferences.seniority` | Subconjunto de los valores válidos de nivel, validado con el operador `<@`. |
+| `user_preferences.salary_period` | `NULL` o uno de hour, day, week, month, year. |
+
+Las columnas `technologies`, `skills`, `tags`, `keywords` y `seniority` (en `user_preferences`) son arreglos de texto con valor por defecto igual al arreglo vacío y restricción `NOT NULL`, lo que evita comparar contra `NULL` en las consultas de coincidencia.
+
+#### Unicidad y semántica del upsert
+
+La prevención de duplicados se apoya en tres mecanismos.
+
+* **`job_uid` con restricción `UNIQUE`.** Es la identidad lógica de la vacante y el objetivo de la cláusula `ON CONFLICT`.
+* **`url_canonical` con restricción `UNIQUE`.** Se obtiene normalizando la URL a minúsculas y eliminando parámetros de consulta, fragmento, prefijo `www.` y barra final. Actúa como red de seguridad cuando una misma publicación se recibe con enlaces distintos. Si la URL canónica ya existe, la función reutiliza el `job_uid` almacenado.
+* **`fingerprint`.** Es el hash MD5 de la concatenación de empresa y título en minúsculas, definido como valor por defecto de la columna. No impone unicidad, pues una oferta puede repetirse de forma legítima en otra sede o país, pero permite detectar la misma vacante publicada en fuentes distintas.
+
+La escritura se realiza con `INSERT ... ON CONFLICT (job_uid) DO UPDATE`. En el caso de actualización se incrementa `times_seen`, se renueva `last_seen_at` y se restablece `is_active` a verdadero. Los campos opcionales se actualizan con `COALESCE(excluded.campo, jobs.campo)`, por lo que un valor nulo entrante nunca sobrescribe un dato previamente almacenado. En los arreglos, el valor nuevo reemplaza al anterior solo si contiene al menos un elemento. La operación es idempotente, de modo que reprocesar una misma ejecución no genera filas adicionales.
+
+#### Funciones SQL
+
+La lógica de negocio se expone como funciones PostgreSQL invocadas por RPC.
+
+| Función | Uso |
+|---------|-----|
+| `upsert_job_enriched` | Inserta o actualiza una vacante ya enriquecida. La invoca el workflow de Ingesta. |
+| `alertas_pendientes` | Devuelve las parejas de chat y vacante pendientes de notificar según las preferencias, con un máximo definido por `p_limite`. La invoca el workflow de Alertas. |
+| `marcar_enviadas` | Registra en `notifications_sent` cada envío exitoso, con semántica idempotente. |
+
+Un disparador `BEFORE UPDATE`, basado en la función `set_updated_at`, mantiene el campo `updated_at` en `jobs` y en `user_preferences`.
+
+#### Índices
+
+Para las consultas habituales del sistema, el diseño contempla índices B-tree sobre `fingerprint`, `published_at` (descendente), (`is_active`, `last_seen_at`) y `seniority`, además de índices GIN sobre `technologies` y `skills`. Estos últimos aceleran los operadores de contención y solapamiento de arreglos, como `&&`, empleados para cruzar las vacantes con las preferencias. Las claves primarias y las restricciones `UNIQUE` generan sus propios índices de forma implícita.
+
+#### Seguridad
+
+Todas las tablas tienen habilitado **Row Level Security** y no definen políticas, por lo que los roles `anon` y `authenticated` no tienen acceso a los datos. Únicamente `service_role`, que omite RLS y es la credencial usada por n8n desde el servidor, puede leer y escribir. Los permisos de ejecución de las funciones se revocan a `public`, `anon` y `authenticated`, y se otorgan de forma explícita a `service_role`. Esta clave no debe incluirse en los workflows exportados ni en el repositorio.
+
+#### Observabilidad y mantenimiento
+
+La tabla `ingestion_errors` permite trazar los fallos de la ingesta por ejecución, vacante y etapa del flujo. Como apoyo adicional, el proyecto incluye vistas de control para detectar posibles duplicados entre fuentes, medir el porcentaje de campos completados por el modelo y resumir las vacantes por fuente, además de una función de depuración que marca como inactivas las vacantes no vistas durante un número configurable de días y, de forma opcional, elimina las inactivas más antiguas. Esta función puede programarse de forma periódica con la extensión `pg_cron`.
 
 ### 4.2 Workflow de n8n para ingesta de vacantes
 
