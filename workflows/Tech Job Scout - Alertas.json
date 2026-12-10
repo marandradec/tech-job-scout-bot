@@ -1,0 +1,214 @@
+{
+  "name": "Tech Job Scout - Alertas",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "657663bc-9c42-4c53-8d1f-24620ee27efd",
+      "name": "Ejecutar manualmente",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        288
+      ],
+      "executeOnce": false
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "e4144e95-7863-4369-a23b-41510d8b52cd",
+      "name": "Desde la ingesta",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://gpzqbjxchyofpmznyjyb.supabase.co/rest/v1/rpc/alertas_pendientes",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { \"p_limite\": 6 } }}",
+        "options": {}
+      },
+      "id": "736fea9f-1286-44c2-ae13-14f832a41061",
+      "name": "Buscar alertas",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        256,
+        384
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "JW09a8AHFdzJ7qVe",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Convierte [{chat_id, vacantes:[...]}] en un item por vacante, listo para enviar.\nconst fmt = (n) => Number(n).toLocaleString('en-US');\nconst salida = [];\n$input.all().forEach((item, i) => {\n  const { chat_id, vacantes } = item.json;\n  if (!chat_id || !Array.isArray(vacantes)) return;\n  for (const j of vacantes) {\n    if (!j || !j.id || !/^https?:\\/\\/\\S+$/i.test(j.link || '')) continue;\n    const partes = ['🔔 Nueva vacante para ti', ''];\n    partes.push('💼 ' + String(j.title || 'Vacante sin título').replace(/\\s+/g, ' ').trim());\n    partes.push('🏢 ' + (j.company || 'Empresa no indicada') + (j.location ? ' · ' + j.location : ''));\n    const meta = [j.work_modality, j.seniority].filter(Boolean).join(' · ');\n    if (meta) partes.push('📍 ' + meta);\n    if (j.salary_min != null || j.salary_max != null) {\n      const rango = (j.salary_min != null && j.salary_max != null && j.salary_min !== j.salary_max)\n        ? fmt(j.salary_min) + '–' + fmt(j.salary_max)\n        : fmt(j.salary_max ?? j.salary_min);\n      let extra = (j.salary_currency ? ' ' + j.salary_currency : '') + (j.salary_period ? ' / ' + j.salary_period : '');\n      if (!j.salary_currency && !j.salary_period) extra = ' (moneda y período no indicados)';\n      partes.push('💰 ' + rango + extra);\n    }\n    if (Array.isArray(j.technologies) && j.technologies.length) {\n      partes.push('🛠 ' + j.technologies.slice(0, 6).join(', '));\n    }\n    salida.push({\n      json: { chat_id, job_id: j.id, salida: partes.join('\\n'), link: j.link },\n      pairedItem: { item: i },\n    });\n  }\n});\nreturn salida;"
+      },
+      "id": "44efcb95-f2ad-41cb-88b3-b06aaee6fe12",
+      "name": "Expandir vacantes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        496,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.salida }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "Ver vacante",
+                    "additionalFields": {
+                      "url": "={{ $json.link }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "24242fd5-bafb-4827-ad63-14d6f5c39f5d",
+      "name": "Enviar vacante",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        736,
+        384
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500,
+      "webhookId": "5be94058-5be4-4d4c-bd03-3ac6d8d11c54",
+      "credentials": {
+        "telegramApi": {
+          "id": "RZfxrBQD1QOOULDc",
+          "name": "Telegram account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://gpzqbjxchyofpmznyjyb.supabase.co/rest/v1/rpc/marcar_enviadas",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { \"p_chat_id\": $('Expandir vacantes').item.json.chat_id, \"p_job_ids\": [ $('Expandir vacantes').item.json.job_id ] } }}",
+        "options": {}
+      },
+      "id": "7161a2a5-fec0-4dc4-a4a0-e86cea3a3c7b",
+      "name": "Marcar enviada",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        976,
+        320
+      ],
+      "retryOnFail": true,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "JW09a8AHFdzJ7qVe",
+          "name": "Header Auth account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Ejecutar manualmente": {
+      "main": [
+        [
+          {
+            "node": "Buscar alertas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Desde la ingesta": {
+      "main": [
+        [
+          {
+            "node": "Buscar alertas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar alertas": {
+      "main": [
+        [
+          {
+            "node": "Expandir vacantes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expandir vacantes": {
+      "main": [
+        [
+          {
+            "node": "Enviar vacante",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enviar vacante": {
+      "main": [
+        [
+          {
+            "node": "Marcar enviada",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "4d4fff87-2f5e-4243-a471-418a7a015da5",
+  "meta": {
+    "instanceId": "0de856f6d0c0f6e91c4b409dc363e97be6dcd0e2d4e97a2f26fee2bd7ca70bcf"
+  },
+  "nodeGroups": [],
+  "id": "zmgjwmFPw4oeXFNa",
+  "tags": []
+}
