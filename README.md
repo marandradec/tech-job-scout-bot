@@ -136,9 +136,13 @@ La tabla `ingestion_errors` permite trazar los fallos de la ingesta por ejecuci�
 * **Contexto y comandos.** El flujo recupera las preferencias asociadas al chat y dirige los comandos reconocidos a su ruta. Para las búsquedas escritas con palabras propias y otras solicitudes de texto libre, Claude identifica la intención y extrae filtros. n8n valida la respuesta antes de consultar o modificar datos.
 * **Respuesta.** Según la intención, el bot busca vacantes, muestra o guarda preferencias, o envía ayuda. Las búsquedas solicitan hasta seis vacantes a Supabase. Cuando un resultado tiene enlace, el bot añade **Ver vacante**.
 
-### 4.5 Despliegue y alojamiento 
+### 4.5 Despliegue y alojamiento
 
-FALTA ESCRIBIR ACERCA DE ESTO
+El proyecto está alojado en una Raspberry Pi 5 (8 GB RAM) con Debian GNU/Linux 13 (Trixie), arquitectura ARM64 y almacenamiento mediante microSD de aproximadamente 30 GB. La Raspberry funciona como servidor central y está preparada para operar continuamente sin depender de una computadora externa.
+
+El despliegue de n8n se realiza mediante Docker y Docker Compose, utilizando la imagen oficial docker.n8n.io/n8nio/n8n:latest. El servicio se ejecuta en el puerto 5678, con persistencia de datos mediante el volumen Docker n8n_n8n_data, almacenado en /home/node/.n8n.
+
+El acceso remoto se gestiona mediante Tailscale y Tailscale Serve, proporcionando una conexión HTTPS privada. Cloudflare Tunnel también está configurado para acceso SSH remoto. La infraestructura permite ejecutar automatizaciones continuamente, conectándose a servicios externos como Supabase, Telegram y APIs de inteligencia artificial.
 
 ## 5. Uso y comandos del bot
 
