@@ -28,10 +28,14 @@ create table if not exists public.jobs (
     salary_min       numeric(12,2),
     salary_max       numeric(12,2),
     salary_currency  char(3),                       -- ISO 4217: USD, EUR...
-    salary_period    text,                          -- hour | day | week | month | year
+    salary_period    text,                          -- hour | day | week | month | year | contract
+    salary_raw       text,
     seniority        text,                          -- junior | mid | senior
+    work_modality    text,                          -- remote | hybrid | onsite
     technologies     text[] not null default '{}',
     skills           text[] not null default '{}',
+    tags             text[] not null default '{}',
+    application_url  text,
     llm_model        text,
     llm_raw          jsonb,                         -- salida cruda del LLM (auditoría)
 
@@ -52,13 +56,20 @@ create table if not exists public.jobs (
     constraint jobs_salary_range_chk   check (salary_min is null or salary_max is null or salary_min <= salary_max),
     constraint jobs_salary_pos_chk     check ((salary_min is null or salary_min >= 0) and (salary_max is null or salary_max >= 0)),
     constraint jobs_currency_chk       check (salary_currency is null or salary_currency = upper(salary_currency)),
-    constraint jobs_period_chk         check (salary_period is null or salary_period in ('hour','day','week','month','year')),
+    constraint jobs_period_chk         check (salary_period is null or salary_period in ('hour','day','week','month','year','contract')),
     constraint jobs_seniority_chk      check (seniority is null or seniority in ('junior','mid','senior'))
 );
 
 comment on table  public.jobs is 'Vacantes remotas de tecnología, sin duplicados (job_uid y url_canonical únicos).';
 comment on column public.jobs.job_uid is 'Identificador único: fuente + id externo (o hash de la URL si la fuente no da id).';
 comment on column public.jobs.fingerprint is 'md5(empresa|título): ayuda a detectar la misma oferta publicada en varias fuentes.';
+
+-- Migración idempotente si la tabla ya existía sin las columnas extendidas
+alter table public.jobs
+  add column if not exists salary_raw      text,
+  add column if not exists work_modality   text,
+  add column if not exists tags            text[] not null default '{}',
+  add column if not exists application_url text;
 
 -- Índices (consultas típicas del bot: por tecnología, seniority, recientes)
 create index if not exists jobs_fingerprint_idx   on public.jobs (fingerprint);
