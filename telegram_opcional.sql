@@ -16,14 +16,14 @@ create table if not exists public.user_preferences (
                     references public.telegram_users (chat_id) on delete cascade,
     keywords      text[]  not null default '{}',   -- ej. {python, backend}
     technologies  text[]  not null default '{}',   -- ej. {react, node}  (en minúsculas)
-    seniority     text[]  not null default '{}',   -- subconjunto de {junior, mid, senior}
+    seniority     text[]  not null default '{}',   -- subconjunto de {internship, junior, mid, senior, lead, executive}
     min_salary    numeric(12,2),
     salary_currency char(3),
     salary_period text,
     alerts_enabled boolean not null default true,
     updated_at    timestamptz not null default now(),
 
-    constraint prefs_seniority_chk check (seniority <@ array['junior','mid','senior']),
+    constraint prefs_seniority_chk check (seniority <@ array['internship','junior','mid','senior','lead','executive']),
     constraint prefs_period_chk    check (salary_period is null
                                           or salary_period in ('hour','day','week','month','year'))
 );

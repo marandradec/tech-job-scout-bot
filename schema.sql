@@ -30,7 +30,7 @@ create table if not exists public.jobs (
     salary_currency  char(3),                       -- ISO 4217: USD, EUR...
     salary_period    text,                          -- hour | day | week | month | year | contract
     salary_raw       text,
-    seniority        text,                          -- junior | mid | senior
+    seniority        text,                          -- internship | junior | mid | senior | lead | executive
     work_modality    text,                          -- remote | hybrid | onsite
     technologies     text[] not null default '{}',
     skills           text[] not null default '{}',
@@ -57,7 +57,7 @@ create table if not exists public.jobs (
     constraint jobs_salary_pos_chk     check ((salary_min is null or salary_min >= 0) and (salary_max is null or salary_max >= 0)),
     constraint jobs_currency_chk       check (salary_currency is null or salary_currency = upper(salary_currency)),
     constraint jobs_period_chk         check (salary_period is null or salary_period in ('hour','day','week','month','year','contract')),
-    constraint jobs_seniority_chk      check (seniority is null or seniority in ('junior','mid','senior'))
+    constraint jobs_seniority_chk      check (seniority is null or seniority in ('internship','junior','mid','senior','lead','executive'))
 );
 
 comment on table  public.jobs is 'Vacantes remotas de tecnología, sin duplicados (job_uid y url_canonical únicos).';
