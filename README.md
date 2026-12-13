@@ -89,7 +89,7 @@ La prevención de duplicados se apoya en tres mecanismos.
 * **`url_canonical` con restricción `UNIQUE`.** Se obtiene normalizando la URL a minúsculas y eliminando parámetros de consulta, fragmento, prefijo `www.` y barra final. Actúa como red de seguridad cuando una misma publicación se recibe con enlaces distintos. Si la URL canónica ya existe, la función reutiliza el `job_uid` almacenado.
 * **`fingerprint`.** Es el hash MD5 de la concatenación de empresa y título en minúsculas, definido como valor por defecto de la columna. No impone unicidad, pues una oferta puede repetirse de forma legítima en otra sede o país, pero permite detectar la misma vacante publicada en fuentes distintas.
 
-La escritura se realiza con `INSERT ... ON CONFLICT (job_uid) DO UPDATE`. En el caso de actualización se incrementa `times_seen`, se renueva `last_seen_at` y se restablece `is_active` a verdadero. Los campos opcionales se actualizan con `COALESCE(excluded.campo, jobs.campo)`, por lo que un valor nulo entrante nunca sobrescribe un dato previamente almacenado. En los arreglos, el valor nuevo reemplaza al anterior solo si contiene al menos un elemento. La operación es idempotente, de modo que reprocesar una misma ejecución no genera filas adicionales.
+La escritura la realiza `upsert_job_enriched`, que primero busca la vacante por `job_uid` o por `url_canonical`. Si existe, la actualiza: incrementa `times_seen`, renueva `last_seen_at` y restablece `is_active` a verdadero. Si no existe, la inserta. Los campos opcionales se actualizan con `COALESCE(nuevo, existente)`, por lo que un valor nulo entrante nunca sobrescribe un dato almacenado. En los arreglos, el valor nuevo reemplaza al anterior solo si contiene al menos un elemento. La función normaliza antes de guardar: moneda de tres letras mayúsculas, periodo y nivel dentro de los valores permitidos, y rango salarial corregido si llega invertido. Cualquier valor inválido queda en `NULL`. Si la vacante choca con otra por una restricción de unicidad, devuelve `duplicate_skipped` en lugar de un error.
 
 #### Funciones SQL
 
@@ -98,14 +98,31 @@ La lógica de negocio se expone como funciones PostgreSQL invocadas por RPC.
 | Función | Uso |
 |---------|-----|
 | `upsert_job_enriched` | Inserta o actualiza una vacante ya enriquecida. La invoca el workflow de Ingesta. |
+| `buscar_vacantes` | Devuelve vacantes activas ordenadas por coincidencias con los filtros recibidos. Si no recibe filtros, usa las preferencias guardadas del chat. La invoca el workflow del Bot. |
 | `alertas_pendientes` | Devuelve las parejas de chat y vacante pendientes de notificar según las preferencias, con un máximo definido por `p_limite`. La invoca el workflow de Alertas. |
 | `marcar_enviadas` | Registra en `notifications_sent` cada envío exitoso, con semántica idempotente. |
+| `registrar_usuario` | Crea el usuario de Telegram o actualiza su nombre y su última actividad. |
+| `obtener_preferencias` | Devuelve las preferencias guardadas de un chat. |
+| `guardar_preferencias` | Guarda solo los campos que llegan en la petición y conserva el resto. Descarta niveles de seniority no válidos. |
+| `get_telegram_offset` | Lee el offset de `getUpdates` desde `bot_state`. |
+| `set_telegram_offset` | Actualiza el offset y nunca lo hace retroceder (`GREATEST`). |
 
 Un disparador `BEFORE UPDATE`, basado en la función `set_updated_at`, mantiene el campo `updated_at` en `jobs` y en `user_preferences`.
 
 #### Índices
 
 Para las consultas habituales del sistema, el diseño contempla índices B-tree sobre `fingerprint`, `published_at` (descendente), (`is_active`, `last_seen_at`) y `seniority`, además de índices GIN sobre `technologies` y `skills`. Estos últimos aceleran los operadores de contención y solapamiento de arreglos, como `&&`, empleados para cruzar las vacantes con las preferencias. Las claves primarias y las restricciones `UNIQUE` generan sus propios índices de forma implícita.
+
+#### Orden de ejecución de los scripts SQL
+
+Para reconstruir la base desde cero, ejecutar en el SQL Editor de Supabase, en este orden:
+
+1. `schema.sql`: tabla `jobs`, restricciones, índices y RLS.
+2. `telegram_opcional.sql`: usuarios, preferencias y notificaciones enviadas.
+3. `bot_state.sql`: estado del bot y ampliación de los niveles de seniority.
+4. `rpc_functions.sql`: las 9 funciones RPC y sus permisos.
+
+`depuracion.sql` y `executions.sql` son opcionales.
 
 #### Seguridad
 
@@ -149,7 +166,7 @@ El acceso remoto se gestiona mediante Tailscale y Tailscale Serve, proporcionand
 * **/start** inicia la interacción, llama al registro del usuario en Supabase y muestra la bienvenida.
 * **/ayuda** o **/help** muestra los comandos y ejemplos de uso.
 * **/preferencias** muestra las tecnologías, el nivel, las palabras clave, el salario mínimo y el estado de las alertas guardadas como preferidas por el usuario.
-* **/ultimas** consulta hasta seis resultados con el identificador del chat y sin filtros explícitos. Supabase decide qué vacantes devuelve y en qué orden (FALTA ACLARAR).
+* **/ultimas** consulta hasta seis resultados con el identificador del chat y sin filtros explícitos. Como no recibe filtros, la función `buscar_vacantes` usa las preferencias guardadas del chat y devuelve las vacantes activas con al menos una coincidencia, ordenadas por cantidad de coincidencias y por fecha de publicación. Si el usuario no tiene preferencias guardadas, devuelve las más recientes.
 * **/buscar Python junior** hace una búsqueda puntual. También se puede escribir **Busca vacantes de Python junior** o mensajes parecidos. Ambos mensajes pasan por la interpretación de filtros del bot.
 * **Quiero recibir ofertas de React senior** o mensajes parecidos sirve para solicitar guardar preferencias para futuras alertas.
 * **Pausa las alertas** o **Activa las alertas** o mensajes parecidos sirve para solicitar cambiar el estado de las notificaciones del chat.
@@ -163,4 +180,3 @@ Después de configurar las preferencias, el usuario puede recibir alertas sin es
 * **Configurar las credenciales.** Asignar las credenciales de Supabase, Anthropic y Telegram a sus nodos. Configurar la recepción de Telegram con el token del mismo bot mediante un secreto de la instancia. Verificar que el JSON que se comparte esté libre de tokens y claves.
 * **Revisar la programación.** Comprobar la zona horaria en n8n, el intervalo de 12 horas de Ingesta y la consulta de mensajes cada 15 segundos del bot. Publicar los workflows para habilitar las ejecuciones automáticas.
 * **Comprobar una ejecución completa.** Revisar el resumen de Ingesta y el guardado en Supabase. Desde un chat de prueba, enviar **/ayuda**, hacer una búsqueda y guardar una preferencia. Comprobar la recepción de una alerta con enlace y repetir la ronda para verificar que la misma vacante no vuelva a notificarse a ese chat. Una ejecución manual de Alertas puede enviar mensajes reales.
-
