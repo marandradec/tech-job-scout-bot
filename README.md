@@ -1,3 +1,5 @@
+[English](README-en.md) · [Español](README.md)
+
 # Tech Job Scout
 
 ## 1. Descripción general del proyecto
