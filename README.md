@@ -140,6 +140,10 @@ La tabla `ingestion_errors` permite trazar los fallos de la ingesta por ejecuci�
 * **Registro de ingesta.** El nodo **Registrar ejecución** muestra cuántas vacantes se recibieron, descartaron y entregaron al siguiente paso por fuente y en total. Este conteo se calcula antes de Claude y del guardado.
 * **Enriquecimiento y guardado.** Claude devuelve campos estructurados de salario, nivel, tecnologías, habilidades y modalidad laboral. n8n valida y normaliza el resultado, conserva los datos originales de la oferta y envía cada ítem a la función **upsert_job_enriched** de Supabase. Después invoca **Tech Job Scout - Alertas** una vez por ejecución que llega a ese paso.
 
+<p align="center"> <img src="imagenes/Ingesta1.png" alt="Ingesta de vacantes 1 n8n" width="700"></p>
+
+<p align="center"> <img src="imagenes/Ingesta2.png" alt="Ingesta de vacantes 1 n8n" width="800"></p>
+
 ### 4.3 Workflow de n8n para alertas
 
 * **Inicio.** El flujo se activa desde Ingesta y también admite una ejecución manual.
@@ -147,11 +151,19 @@ La tabla `ingestion_errors` permite trazar los fallos de la ingesta por ejecuci�
 * **Envío.** El nodo **Expandir vacantes** prepara un mensaje por cada pareja de chat y vacante. Telegram envía el mensaje con un botón **Ver vacante**. El texto muestra título, empresa y, si están disponibles, ubicación, modalidad, nivel, salario y tecnologías.
 * **Registro.** Tras un envío exitoso, **Marcar enviada** llama a **marcar_enviadas** con el identificador del chat y de la vacante. El sistema usa ese registro para excluir la pareja de futuras alertas.
 
+<p align="center"> <img src="imagenes/Alertas.png" alt="Alertas n8n" width="700"></p>
+
 ### 4.4 Workflow de n8n para el bot de Telegram
 
 * **Recepción de mensajes.** El bot consulta Telegram mediante **getUpdates** cada 15 segundos en el export revisado. Guarda en Supabase el identificador de la última actualización leída. Procesa mensajes de texto de chats privados.
 * **Contexto y comandos.** El flujo recupera las preferencias asociadas al chat y dirige los comandos reconocidos a su ruta. Para las búsquedas escritas con palabras propias y otras solicitudes de texto libre, Claude identifica la intención y extrae filtros. n8n valida la respuesta antes de consultar o modificar datos.
 * **Respuesta.** Según la intención, el bot busca vacantes, muestra o guarda preferencias, o envía ayuda. Las búsquedas solicitan hasta seis vacantes a Supabase. Cuando un resultado tiene enlace, el bot añade **Ver vacante**.
+
+<p align="center"> <img src="imagenes/BotTelegram1.png" alt="Bot Telegram 1 n8n" width="700"></p>
+
+<p align="center"> <img src="imagenes/BotTelegram2.png" alt="Bot Telegram 2 n8n" width="600"></p>
+
+<p align="center"> <img src="imagenes/BotTelegram3.png" alt="Bot Telegram 3 n8n" width="800"></p>
 
 ### 4.5 Despliegue y alojamiento
 
